@@ -182,6 +182,21 @@
                         to { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; } }
   .chip.flash { animation: chipFlash .6s ease-in-out 3; }
   @keyframes chipFlash { 50% { background: #c73e2e; } }
+
+  .complete { position: absolute; inset: 0; display: none; z-index: 6;
+    align-items: center; justify-content: center; background: rgba(23,24,29,.55); }
+  .complete.show { display: flex; }
+  .complete-card { background: #17181d; border: 3px solid #ffcf00; border-radius: 20px;
+    padding: 22px 26px; text-align: center; max-width: 86%; box-shadow: 0 8px 32px rgba(0,0,0,.6);
+    animation: rankupIn .45s cubic-bezier(.2,1.6,.4,1); }
+  .complete-card .c-title { font-size: clamp(26px, 8vw, 36px); font-weight: 900; color: #fff;
+    font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; line-height: 1.3; }
+  .complete-card .c-sub { font-size: 14px; font-weight: 700; color: #d8d2c2; margin: 8px 0 16px; line-height: 1.6; }
+  .complete-card .c-btns { display: flex; gap: 10px; justify-content: center; }
+  .complete-card button { font-family: inherit; font-size: 16px; font-weight: 900; cursor: pointer;
+    border-radius: 999px; padding: 11px 20px; }
+  #complete-title { background: #c73e2e; color: #fff; border: none; box-shadow: 0 3px 0 #8e2a1f; }
+  #complete-review { background: #23242c; color: #d8d2c2; border: 2px solid #4a4438; }
 </style>
 </head>
 <body>
@@ -214,7 +229,7 @@
     戦力＝人口（令和7年国勢調査・2025年10月1日）、領土＝面積（国土地理院「全国都道府県市区町村別面積調」）。
     地図データ：「国土数値情報（行政区域データ）」（国土交通省）2026年版を加工して作成（CC BY 4.0）。
     名古屋市は16区をまとめて1つとして出題。
-    <button id="reset">記録をリセット</button>
+    <button id="reset">記録をリセット</button>　<span>v1.0</span>
   </footer>
 </div>
 
@@ -247,6 +262,14 @@
     <div class="inset" id="inset"><span class="tag">拡大図</span><svg id="inset-svg"></svg></div>
     <div class="stamp" id="stamp"><span id="stamp-text"></span></div>
     <div class="rankup" id="rankup"><span class="r-label">身分上昇</span><span class="r-name" id="rankup-name"></span></div>
+    <div class="complete" id="complete"><div class="complete-card">
+      <div class="c-title" id="complete-title-text"></div>
+      <div class="c-sub" id="complete-sub"></div>
+      <div class="c-btns">
+        <button id="complete-title">タイトルへ</button>
+        <button id="complete-review">復習する</button>
+      </div>
+    </div></div>
   </div>
   <p class="prompt"><span class="gold">金色</span>に光る領地は どこ？</p>
   <div class="play-area">
@@ -276,6 +299,7 @@ let mode = "normal";            // "normal" (save) | "death" (一騎駆け)
 let lives = 7, runOver = false;
 let run = null;                 // death-mode run: {collected, streak, maxStreak, defeats}
 let pool = [], current = null, answered = false, lastName = null;
+let reviewMode = false, completePending = false;
 
 function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 const fmt = n => n.toLocaleString("ja-JP");
@@ -411,7 +435,8 @@ function showRecords(){
 function startGame(){
   $("title-screen").classList.add("hidden");
   $("game-screen").classList.remove("hidden");
-  runOver = false;
+  runOver = false; reviewMode = false; completePending = false;
+  $("complete").className = "complete";
   if(mode === "death"){
     run = { collected: [], streak: 0, maxStreak: 0, defeats: 0 };
     lives = 1;
@@ -439,9 +464,31 @@ function regionItems(){
   if(mode === "death") return DATA.items;
   return currentRegion === "ぜんぶ" ? DATA.items : DATA.items.filter(m=>m.region===currentRegion);
 }
+function questionItems(){
+  const items = regionItems();
+  if(mode === "normal" && !reviewMode)
+    return items.filter(m=>!state.collected.includes(m.name));
+  return items;
+}
+function showComplete(){
+  current = null;
+  hideStamp(); hideRankup();
+  $("fb").className = "fb-card";
+  $("choices").style.visibility = "hidden";
+  const items = regionItems();
+  const done = items.filter(m=>state.collected.includes(m.name)).length;
+  $("complete-title-text").textContent =
+    currentRegion === "ぜんぶ" ? "🎉 天下統一！" : `🏯 ${currentRegion}地方 制圧完了！`;
+  $("complete-sub").innerHTML =
+    `${done}／${items.length} 制圧済みだよ。<br>この地域はもう制圧済み。復習で同じ問題を解くこともできるよ。`;
+  $("complete").className = "complete show";
+  paintMap(); updateInset();
+}
 function nextQuestion(){
   if(pool.length === 0){
-    pool = shuffle(regionItems().map(m=>m.name));
+    const items = questionItems();
+    if(items.length === 0){ showComplete(); return; }
+    pool = shuffle(items.map(m=>m.name));
     if(pool.length > 1 && pool[pool.length-1] === lastName) [pool[0],pool[pool.length-1]]=[pool[pool.length-1],pool[0]];
   }
   setQuestion(pool.pop());
@@ -515,6 +562,8 @@ function answer(btn, name){
       }
     }
   }
+  completePending = ok && mode === "normal" && !reviewMode &&
+    regionItems().every(m=>state.collected.includes(m.name));
   const rankedUp = ok && rankOf(bag.length) !== rankBefore;
   if(rankedUp)
     bonus += `<br><span class="bonus">⬆ 身分が「${rankOf(bag.length)}」に上がった！</span>`;
@@ -522,6 +571,7 @@ function answer(btn, name){
   showStamp(ok ? "制圧" : "敗北", ok);
   if(rankedUp) showRankup(rankOf(bag.length));
   if(runOver) $("next").textContent = "タイトルへ ▶";
+  else if(completePending) $("next").textContent = "制圧完了へ ▶";
   $("fb-mark").textContent = ok ? "○" : "×";
   $("fb-mark").className = "fb-mark " + (ok ? "ok" : "ng");
   const head = ok ? (already ? "再制圧" : "制圧") : "敗北";
@@ -535,7 +585,17 @@ function answer(btn, name){
   $("fb").className = "fb-card show";
   paintMap();
 }
-$("next").addEventListener("click", ()=>{ if(runOver){ runOver = false; showTitle(); } else nextQuestion(); });
+$("next").addEventListener("click", ()=>{
+  if(runOver){ runOver = false; showTitle(); }
+  else if(completePending){ completePending = false; showComplete(); }
+  else nextQuestion();
+});
+$("complete-title").addEventListener("click", ()=>{ reviewMode = false; showTitle(); });
+$("complete-review").addEventListener("click", ()=>{
+  reviewMode = true;
+  $("complete").className = "complete";
+  pool = []; nextQuestion();
+});
 $("reset").addEventListener("click", ()=>{
   if(confirm("制圧記録をリセットする？")){
     state = { collected: [], correct: 0, total: 0, streak: 0, best: 0, defeats: 0, ranking: [] };
@@ -562,7 +622,8 @@ function buildRegions(){
 buildMap(); buildRegions(); showTitle();
 window.AichiQuiz = { setQuestion, startGame, showTitle, setMode,
   getRun: ()=>({ mode, lives, runOver, run: run && JSON.parse(JSON.stringify(run)) }), RANKS,
-  getState: ()=>JSON.parse(JSON.stringify(state)), totals, rankOf, DATA };
+  getState: ()=>JSON.parse(JSON.stringify(state)), totals, rankOf, DATA,
+  getCurrent: ()=>current && current.name };
 </script>
 </body>
 </html>
